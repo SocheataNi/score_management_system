@@ -1,0 +1,153 @@
+<?php
+/**
+ * Class Model
+ * Handles class-related database operations
+ */
+
+class ClassModel {
+    private $db;
+    
+    public function __construct() {
+        $this->db = Database::getInstance();
+    }
+    
+    /**
+     * Get all classes
+     */
+    public function getAll($organizationId = null) {
+        $sql = "SELECT c.*, u.full_name as teacher_name 
+                FROM classes c 
+                LEFT JOIN users u ON c.teacher_id = u.id 
+                WHERE c.is_active = 1";
+        $params = [];
+        
+        if ($organizationId) {
+            $sql .= " AND c.organization_id = ?";
+            $params[] = $organizationId;
+        }
+        
+        $sql .= " ORDER BY c.name";
+        
+        return $this->db->fetchAll($sql, $params);
+    }
+    
+    /**
+     * Get class by ID
+     */
+    public function getById($id) {
+        return $this->db->fetchRow(
+            "SELECT c.*, u.full_name as teacher_name 
+             FROM classes c 
+             LEFT JOIN users u ON c.teacher_id = u.id 
+             WHERE c.id = ?",
+            [$id]
+        );
+    }
+    
+    /**
+     * Get class by code
+     */
+    public function getByCode($code) {
+        return $this->db->fetchRow(
+            "SELECT * FROM classes WHERE code = ?",
+            [$code]
+        );
+    }
+    
+    /**
+     * Create new class
+     */
+    public function create($data) {
+        return $this->db->insert('classes', $data);
+    }
+    
+    /**
+     * Update class
+     */
+    public function update($id, $data) {
+        return $this->db->update('classes', $data, 'id = ?', [$id]);
+    }
+    
+    /**
+     * Delete class (soft delete)
+     */
+    public function delete($id) {
+        return $this->db->update('classes', ['is_active' => 0], 'id = ?', [$id]);
+    }
+    
+    /**
+     * Get students in a class
+     */
+    public function getStudents($classId) {
+        return $this->db->fetchAll(
+            "SELECT s.*, cs.enrolled_at, cs.status 
+             FROM students s 
+             JOIN class_students cs ON s.id = cs.student_id 
+             WHERE cs.class_id = ? AND cs.status = 'active' AND s.is_active = 1 
+             ORDER BY s.last_name, s.first_name",
+            [$classId]
+        );
+    }
+    
+    /**
+     * Add student to class
+     */
+    public function addStudent($classId, $studentId) {
+        $data = [
+            'class_id' => $classId,
+            'student_id' => $studentId,
+            'status' => 'active'
+        ];
+        return $this->db->insert('class_students', $data);
+    }
+    
+    /**
+     * Remove student from class
+     */
+    public function removeStudent($classId, $studentId) {
+        return $this->db->delete(
+            'class_students', 
+            'class_id = ? AND student_id = ?', 
+            [$classId, $studentId]
+        );
+    }
+    
+    /**
+     * Update student status in class
+     */
+    public function updateStudentStatus($classId, $studentId, $status) {
+        return $this->db->update(
+            'class_students',
+            ['status' => $status],
+            'class_id = ? AND student_id = ?',
+            [$classId, $studentId]
+        );
+    }
+    
+    /**
+     * Get class count
+     */
+    public function getCount($organizationId = null) {
+        $sql = "SELECT COUNT(*) as total FROM classes WHERE is_active = 1";
+        $params = [];
+        
+        if ($organizationId) {
+            $sql .= " AND organization_id = ?";
+            $params[] = $organizationId;
+        }
+        
+        $result = $this->db->fetchRow($sql, $params);
+        return $result['total'];
+    }
+    
+    /**
+     * Get student count in class
+     */
+    public function getStudentCount($classId) {
+        $result = $this->db->fetchRow(
+            "SELECT COUNT(*) as total FROM class_students WHERE class_id = ? AND status = 'active'",
+            [$classId]
+        );
+        return $result['total'];
+    }
+}
