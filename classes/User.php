@@ -17,19 +17,14 @@ class User {
             return $this->loginParent($username, $password);
         }
         
-        // Check if it's a student_code (STU001 format)
-        if (preg_match('/^STU\d+$/i', $username)) {
-            return $this->loginStudent($username, $password);
-        }
-        
-        // Check if it's a teacher (by subject)
-        if ($this->isTeacherBySubject($username)) {
-            return $this->loginTeacher($username, $password);
-        }
-        
-        // Check if it's a student (by student_code)
+        // Check if it's a student (by student_code) - check first before regex
         if ($this->isStudentByCode($username)) {
             return $this->loginStudent($username, $password);
+        }
+        
+        // Check if it's a teacher
+        if ($this->isTeacher($username)) {
+            return $this->loginTeacher($username, $password);
         }
         
         // Default login (admin, pm_owner, etc.)
@@ -37,14 +32,15 @@ class User {
     }
     
     private function isStudentByCode($username) {
+        // Accept any student_code format (STU001, 001, etc.)
         $student = $this->db->fetchRow(
-            "SELECT s.* FROM students s WHERE s.student_code = ? AND s.is_active = 1",
-            [$username]
+            "SELECT s.* FROM students s WHERE (s.student_code = ? OR s.student_code = ?) AND s.is_active = 1",
+            [$username, strtoupper($username)]
         );
         return !empty($student);
     }
     
-    private function isTeacherBySubject($username) {
+    private function isTeacher($username) {
         $teacher = $this->db->fetchRow(
             "SELECT u.* FROM users u WHERE u.username = ? AND u.role = 'teacher' AND u.is_active = 1",
             [$username]
@@ -53,47 +49,34 @@ class User {
     }
     
     private function loginStudent($studentCode, $password) {
-        // First check students table
-        $student = $this->db->fetchRow(
-            "SELECT s.*, s.student_code as username FROM students s WHERE s.student_code = ? AND s.is_active = 1",
-            [$studentCode]
-        );
+        // Use Student class for authentication
+        require_once __DIR__ . '/Student.php';
+        $studentModel = new Student();
         
-        if (!$student) return false;
+        $student = $studentModel->verifyPassword($studentCode, $password);
         
-        // For demo: password is student_code + '123' or use default
-        if (password_verify($password, '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi') || 
-            $password === $studentCode . '123' || 
-            $password === 'student123') {
-            // Create or get user from students
-            $user = $this->db->fetchRow("SELECT * FROM users WHERE username = ?", ['student_' . $studentCode]);
-            
-            if (!$user) {
-                $userId = $this->db->insert('users', [
-                    'username' => 'student_' . $studentCode,
-                    'email' => $student['email'] ?? $studentCode . '@school.com',
-                    'password_hash' => password_hash($studentCode . '123', PASSWORD_DEFAULT),
-                    'full_name' => $student['first_name'] . ' ' . $student['last_name'],
-                    'role' => 'student',
-                    'department' => 'Student'
-                ]);
-                $user = $this->db->fetchRow("SELECT * FROM users WHERE id = ?", [$userId]);
-            }
-            
-            $_SESSION['user_id'] = $user['id'];
-            $_SESSION['username'] = $user['username'];
-            $_SESSION['full_name'] = $user['full_name'];
-            $_SESSION['role'] = $user['role'];
-            $_SESSION['student_id'] = $student['id'];
-            $_SESSION['organization_id'] = 1;
-            return true;
+        if (!$student) {
+            return false;
         }
         
-        return false;
+        // For students, we use the students table directly - don't create user record
+        // This avoids issues with the users table role ENUM
+        $_SESSION['user_id'] = $student['id'];
+        $_SESSION['username'] = $student['student_code'];
+        $_SESSION['full_name'] = $student['first_name'] . ' ' . $student['last_name'];
+        $_SESSION['role'] = 'student';
+        $_SESSION['student_id'] = $student['id'];
+        $_SESSION['organization_id'] = $student['organization_id'];
+        return true;
     }
     
     private function loginTeacher($identifier, $password) {
-        // Teacher can login with username or subject
+        // Validate input - username/department should be alphanumeric
+        if (!preg_match('/^[a-zA-Z0-9_\s]+$/', $identifier)) {
+            return false;
+        }
+        
+        // Teacher can login with username or subject/department
         $user = $this->db->fetchRow(
             "SELECT u.* FROM users u WHERE (u.username = ? OR u.department = ?) AND u.role = 'teacher' AND u.is_active = 1",
             [$identifier, $identifier]
@@ -107,7 +90,7 @@ class User {
             $_SESSION['full_name'] = $user['full_name'];
             $_SESSION['role'] = $user['role'];
             $_SESSION['department'] = $user['department']; // Subject
-            $_SESSION['organization_id'] = 1;
+            $_SESSION['organization_id'] = $user['organization_id'] ?? 1;
             return true;
         }
         
@@ -119,8 +102,12 @@ class User {
         $parts = explode(':', $identifier);
         if (count($parts) !== 2) return false;
         
-        $studentCode = $parts[0];
-        $parentName = $parts[1];
+        $studentCode = trim($parts[0]);
+        $parentName = trim($parts[1]);
+        
+        // Validate input
+        if (empty($studentCode) || empty($parentName)) return false;
+        if (!preg_match('/^[a-zA-Z0-9_]+$/', $studentCode)) return false;
         
         $student = $this->db->fetchRow(
             "SELECT s.* FROM students s WHERE s.student_code = ? AND s.is_active = 1",
@@ -132,32 +119,31 @@ class User {
         // Check if parent name matches guardian
         if (strtolower($student['guardian_name']) !== strtolower($parentName)) return false;
         
-        // For demo: password is student_code + '123' or parent123
-        if ($password === $studentCode . '123' || $password === 'parent123') {
-            $user = $this->db->fetchRow("SELECT * FROM users WHERE username = ?", ['parent_' . $studentCode]);
-            
-            if (!$user) {
-                $userId = $this->db->insert('users', [
-                    'username' => 'parent_' . $studentCode,
-                    'email' => 'parent_' . $studentCode . '@school.com',
-                    'password_hash' => password_hash($studentCode . '123', PASSWORD_DEFAULT),
-                    'full_name' => $parentName . ' (Parent of ' . $student['first_name'] . ')',
-                    'role' => 'parent',
-                    'department' => 'Parent'
-                ]);
-                $user = $this->db->fetchRow("SELECT * FROM users WHERE id = ?", [$userId]);
-            }
-            
-            $_SESSION['user_id'] = $user['id'];
-            $_SESSION['username'] = $user['username'];
-            $_SESSION['full_name'] = $user['full_name'];
-            $_SESSION['role'] = $user['role'];
-            $_SESSION['student_id'] = $student['id'];
-            $_SESSION['organization_id'] = 1;
-            return true;
+        // Parent must use existing user account - require pre-registration
+        // Look for user with role='parent' linked to this student
+        $user = $this->db->fetchRow(
+            "SELECT u.* FROM users u 
+             WHERE u.role = 'parent' AND u.is_active = 1 
+             AND u.email LIKE ?",
+            ['%parent_' . $studentCode . '%']
+        );
+        
+        if (!$user) {
+            // Parent account doesn't exist - deny login
+            error_log("Parent login attempt failed: no account for student $studentCode");
+            return false;
         }
         
-        return false;
+        // Verify password
+        if (!password_verify($password, $user['password_hash'])) return false;
+
+        $_SESSION['user_id'] = $user['id'];
+        $_SESSION['username'] = $user['username'];
+        $_SESSION['full_name'] = $user['full_name'];
+        $_SESSION['role'] = $user['role'];
+        $_SESSION['student_id'] = $student['id'];
+        $_SESSION['organization_id'] = $student['organization_id'] ?? 1;
+        return true;
     }
     
     private function loginDefault($username, $password) {
@@ -173,7 +159,7 @@ class User {
             $_SESSION['username'] = $user['username'];
             $_SESSION['full_name'] = $user['full_name'];
             $_SESSION['role'] = $user['role'];
-            $_SESSION['organization_id'] = 1;
+            $_SESSION['organization_id'] = $user['organization_id'] ?? $_SESSION['organization_id'] ?? 1;
             return true;
         }
         
@@ -186,11 +172,47 @@ class User {
     
     public function getCurrentUser() {
         if (!isLoggedIn()) return null;
+        
+        if (($_SESSION['role'] ?? '') === 'student') {
+            $student = $this->db->fetchRow(
+                "SELECT id, student_code, first_name, last_name, email, phone, avatar, organization_id
+                 FROM students
+                 WHERE id = ? AND is_active = 1",
+                [$_SESSION['student_id'] ?? $_SESSION['user_id']]
+            );
+            
+            if (!$student) {
+                return null;
+            }
+            
+            return [
+                'id' => $student['id'],
+                'username' => $student['student_code'],
+                'full_name' => trim($student['first_name'] . ' ' . $student['last_name']),
+                'email' => $student['email'],
+                'phone' => $student['phone'] ?? '',
+                'department' => null,
+                'role' => 'student',
+                'avatar' => $student['avatar'] ?? null,
+                'organization_id' => $student['organization_id']
+            ];
+        }
+        
         return $this->db->fetchRow("SELECT * FROM users WHERE id = ?", [$_SESSION['user_id']]);
     }
     
     public function getAll($organizationId = null) {
-        return $this->db->fetchAll("SELECT * FROM users WHERE is_active = 1 ORDER BY full_name");
+        $sql = "SELECT * FROM users WHERE is_active = 1";
+        $params = [];
+        
+        if ($organizationId) {
+            $sql .= " AND organization_id = ?";
+            $params[] = $organizationId;
+        }
+        
+        $sql .= " ORDER BY full_name";
+        
+        return $this->db->fetchAll($sql, $params);
     }
     
     public function getById($id) {
@@ -212,6 +234,12 @@ class User {
     }
     
     public function changePassword($userId, $oldPassword, $newPassword) {
+        if (($_SESSION['role'] ?? '') === 'student') {
+            require_once __DIR__ . '/Student.php';
+            $studentModel = new Student();
+            return $studentModel->changePassword($_SESSION['student_id'] ?? $userId, $oldPassword, $newPassword);
+        }
+        
         $user = $this->getById($userId);
         if (!password_verify($oldPassword, $user['password_hash'])) return false;
         $this->update($userId, ['password' => $newPassword]);
@@ -229,17 +257,137 @@ class User {
         $uploadDir = __DIR__ . '/../uploads/';
         $uploadPath = $uploadDir . $filename;
         
+        if (!is_dir($uploadDir)) {
+            mkdir($uploadDir, 0775, true);
+        }
+        
         if (move_uploaded_file($file['tmp_name'], $uploadPath)) {
-            // Delete old avatar
-            $user = $this->getById($userId);
-            if (!empty($user['avatar'])) {
-                $oldFile = $uploadDir . basename($user['avatar']);
+            $isStudent = (($_SESSION['role'] ?? '') === 'student');
+            $currentRecord = $isStudent
+                ? $this->db->fetchRow("SELECT avatar FROM students WHERE id = ?", [$_SESSION['student_id'] ?? $userId])
+                : $this->getById($userId);
+            
+            if (!empty($currentRecord['avatar'])) {
+                $oldFile = $uploadDir . basename($currentRecord['avatar']);
                 if (file_exists($oldFile)) unlink($oldFile);
             }
-            // Save new avatar path
-            $this->update($userId, ['avatar' => $filename]);
+            
+            if ($isStudent) {
+                $this->db->update('students', ['avatar' => $filename], 'id = ?', [$_SESSION['student_id'] ?? $userId]);
+            } else {
+                $this->update($userId, ['avatar' => $filename]);
+            }
+            
             return $filename;
         }
         return false;
+    }
+    
+    /**
+     * Get users by role
+     */
+    public function getByRole($organizationId = null, $role = null) {
+        if ($role === null) {
+            $role = $organizationId;
+            $organizationId = null;
+        }
+        
+        $sql = "SELECT * FROM users WHERE role = ? AND is_active = 1";
+        $params = [$role];
+        
+        if ($organizationId) {
+            $sql .= " AND organization_id = ?";
+            $params[] = $organizationId;
+        }
+        
+        $sql .= " ORDER BY full_name";
+        return $this->db->fetchAll($sql, $params);
+    }
+
+    public function getTeachers($organizationId, $search = '') {
+        $sql = "SELECT u.*,
+                       (
+                           SELECT COUNT(*)
+                           FROM classes c
+                           WHERE c.teacher_id = u.id
+                             AND (c.is_active = 1 OR c.is_active IS NULL)
+                       ) AS class_count,
+                       (
+                           SELECT COUNT(*)
+                           FROM subjects s
+                           WHERE s.teacher_id = u.id
+                             AND (s.is_active = 1 OR s.is_active IS NULL)
+                       ) AS subject_count
+                FROM users u
+                WHERE u.role = 'teacher'
+                  AND u.is_active = 1
+                  AND u.organization_id = ?";
+        $params = [$organizationId];
+
+        if ($search !== '') {
+            $sql .= " AND (u.full_name LIKE ? OR u.username LIKE ? OR u.email LIKE ? OR COALESCE(u.department, '') LIKE ?)";
+            $searchTerm = '%' . $search . '%';
+            $params = array_merge($params, [$searchTerm, $searchTerm, $searchTerm, $searchTerm]);
+        }
+
+        $sql .= " ORDER BY u.full_name";
+
+        return $this->db->fetchAll($sql, $params);
+    }
+
+    public function getTeacherById($id, $organizationId = null) {
+        $sql = "SELECT u.*,
+                       (
+                           SELECT COUNT(*)
+                           FROM classes c
+                           WHERE c.teacher_id = u.id
+                             AND (c.is_active = 1 OR c.is_active IS NULL)
+                       ) AS class_count,
+                       (
+                           SELECT COUNT(*)
+                           FROM subjects s
+                           WHERE s.teacher_id = u.id
+                             AND (s.is_active = 1 OR s.is_active IS NULL)
+                       ) AS subject_count
+                FROM users u
+                WHERE u.id = ?
+                  AND u.role = 'teacher'
+                  AND u.is_active = 1";
+        $params = [$id];
+
+        if ($organizationId !== null) {
+            $sql .= " AND u.organization_id = ?";
+            $params[] = $organizationId;
+        }
+
+        return $this->db->fetchRow($sql, $params);
+    }
+
+    public function usernameExists($username, $excludeId = null) {
+        $sql = "SELECT id FROM users WHERE username = ?";
+        $params = [$username];
+
+        if ($excludeId !== null) {
+            $sql .= " AND id != ?";
+            $params[] = $excludeId;
+        }
+
+        return !empty($this->db->fetchRow($sql, $params));
+    }
+
+    public function emailExists($email, $excludeId = null) {
+        $sql = "SELECT id FROM users WHERE email = ?";
+        $params = [$email];
+
+        if ($excludeId !== null) {
+            $sql .= " AND id != ?";
+            $params[] = $excludeId;
+        }
+
+        return !empty($this->db->fetchRow($sql, $params));
+    }
+
+    public function deactivate($id) {
+        return $this->db->update('users', ['is_active' => 0], 'id = ?', [$id]);
     }
 }

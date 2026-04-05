@@ -15,7 +15,9 @@ foreach ($settings as $s) {
 
 // Handle form submissions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (isset($_POST['save_user'])) {
+    if (!verifyCSRFToken($_POST['csrf_token'] ?? '')) {
+        echo '<div class="alert alert-danger">Invalid token</div>';
+    } elseif (isset($_POST['save_user'])) {
         $data = [
             'username' => $_POST['username'],
             'email' => $_POST['email'],
@@ -98,6 +100,7 @@ $activeTab = $_GET['tab'] ?? 'users';
     <div class="card-header"><h5 class="mb-0">Academic Year & Grading Settings</h5></div>
     <div class="card-body">
         <form method="POST">
+            <input type="hidden" name="csrf_token" value="<?php echo generateCSRFToken(); ?>">
             <input type="hidden" name="save_settings" value="1">
             
             <h6 class="text-muted mb-3">Academic Calendar</h6>
@@ -201,13 +204,14 @@ $activeTab = $_GET['tab'] ?? 'users';
             <div class="modal-header"><h5 class="modal-title">New User</h5><button class="btn-close" data-bs-dismiss="modal"></button></div>
             <form method="POST">
                 <div class="modal-body">
+                    <input type="hidden" name="csrf_token" value="<?php echo generateCSRFToken(); ?>">
                     <input type="hidden" name="save_user" value="1">
                     <div class="mb-3"><label class="form-label">Username</label><input type="text" name="username" class="form-control" required></div>
                     <div class="mb-3"><label class="form-label">Full Name</label><input type="text" name="full_name" class="form-control" required></div>
                     <div class="mb-3"><label class="form-label">Email</label><input type="email" name="email" class="form-control" required></div>
                     <div class="mb-3"><label class="form-label">Password</label><input type="password" name="password" class="form-control" required></div>
                     <div class="row">
-                        <div class="col mb-3"><label class="form-label">Role</label><select name="role" class="form-select"><option value="team_member">Team Member</option><option value="pm_owner">PM Owner</option><option value="leadership">Leadership</option><option value="admin">Admin</option></select></div>
+                        <div class="col mb-3"><label class="form-label">Role</label><select name="role" class="form-select"><option value="team_member">Team Member</option><option value="teacher">Teacher</option><option value="pm_owner">PM Owner</option><option value="leadership">Leadership</option><option value="parent">Parent</option><option value="admin">Admin</option></select></div>
                         <div class="col mb-3"><label class="form-label">Department</label><input type="text" name="department" class="form-control"></div>
                     </div>
                 </div>

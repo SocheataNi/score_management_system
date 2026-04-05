@@ -4,8 +4,15 @@ require_once 'config/config.php';
 // Start output buffering to allow CSV export headers
 ob_start();
 
-$page = $_GET['page'] ?? 'dashboard';
+$page = preg_replace('/[^a-z0-9_]/i', '', $_GET['page'] ?? 'dashboard') ?: 'dashboard';
 $action = $_GET['action'] ?? 'list';
+$removedPages = ['projects', 'risks', 'scorecards'];
+$removedPageMessage = null;
+
+if (in_array($page, $removedPages, true)) {
+    $page = 'dashboard';
+    $removedPageMessage = 'The requested page is no longer available.';
+}
 
 if (!isLoggedIn() && $page !== 'login') {
     redirect('login.php');
@@ -15,6 +22,35 @@ if ($page === 'logout') {
     $user = new User();
     $user->logout();
     redirect('login.php');
+}
+
+if (isLoggedIn() && isset($_GET['mark_read']) && $_GET['mark_read'] === '1') {
+    try {
+        $notification = new Notification();
+        $notification->markAllAsRead($_SESSION['user_id']);
+        setAlert('Notifications marked as read.');
+    } catch (Exception $e) {
+        setAlert('Unable to update notifications right now.', 'warning');
+    }
+    
+    $params = $_GET;
+    unset($params['mark_read']);
+    redirect('index.php' . (!empty($params) ? '?' . http_build_query($params) : ''));
+}
+
+if (isLoggedIn() && ($_GET['ajax'] ?? '') === 'notifications') {
+    try {
+        $notification = new Notification();
+        
+        if (($_GET['action'] ?? '') === 'mark_all_read') {
+            $notification->markAllAsRead($_SESSION['user_id']);
+            jsonResponse(['success' => true]);
+        }
+        
+        jsonResponse(['success' => false, 'message' => 'Unsupported action'], 400);
+    } catch (Exception $e) {
+        jsonResponse(['success' => false, 'message' => 'Notification request failed'], 500);
+    }
 }
 ?>
 <!DOCTYPE html>
@@ -128,14 +164,20 @@ if ($page === 'logout') {
             </div>
             <nav class="nav flex-column p-2">
                 <a href="?page=dashboard" class="nav-link <?php echo $page === 'dashboard' ? 'active' : ''; ?>"><i class="fas fa-home me-2"></i> Dashboard</a>
-                <a href="?page=projects" class="nav-link <?php echo $page === 'projects' ? 'active' : ''; ?>"><i class="fas fa-folder me-2"></i> Projects</a>
+                       <a href="?page=classes" class="nav-link <?php echo $page === 'classes' ? 'active' : ''; ?>"><i class="fas fa-chalkboard me-2"></i> Classes</a>
                 <?php if (isPMOwner()): ?>
-                <a href="?page=scorecards" class="nav-link <?php echo $page === 'scorecards' ? 'active' : ''; ?>"><i class="fas fa-clipboard-list me-2"></i> Scorecards</a>
+                 <a href="?page=students" class="nav-link <?php echo $page === 'students' ? 'active' : ''; ?>"><i class="fas fa-user-graduate me-2"></i> Students</a>
                 <?php endif; ?>
-                <a href="?page=risks" class="nav-link <?php echo $page === 'risks' ? 'active' : ''; ?>"><i class="fas fa-exclamation-triangle me-2"></i> Risks</a>
-                <a href="?page=classes" class="nav-link <?php echo $page === 'classes' ? 'active' : ''; ?>"><i class="fas fa-chalkboard me-2"></i> Classes</a>
-                <a href="?page=students" class="nav-link <?php echo $page === 'students' ? 'active' : ''; ?>"><i class="fas fa-user-graduate me-2"></i> Students</a>
+                <?php if (in_array($_SESSION['role'], ['admin', 'teacher'])): ?>
+                <a href="?page=subjects" class="nav-link <?php echo $page === 'subjects' ? 'active' : ''; ?>"><i class="fas fa-book-open me-2"></i> Subjects</a>
+                <a href="?page=teachers" class="nav-link <?php echo $page === 'teachers' ? 'active' : ''; ?>"><i class="fas fa-chalkboard-teacher me-2"></i> Teachers</a>
+                <a href="?page=score" class="nav-link <?php echo $page === 'score' ? 'active' : ''; ?>"><i class="fas fa-pen-to-square me-2"></i> Score</a>
+                <a href="?page=grades" class="nav-link <?php echo $page === 'grades' ? 'active' : ''; ?>"><i class="fas fa-star me-2"></i> Grades</a>
+                <a href="?page=timetable" class="nav-link <?php echo $page === 'timetable' ? 'active' : ''; ?>"><i class="fas fa-calendar-alt me-2"></i> Timetable</a>
+                <?php endif; ?>
+                <?php if (in_array($_SESSION['role'], ['admin', 'teacher', 'student'])): ?>
                 <a href="?page=reports" class="nav-link <?php echo $page === 'reports' ? 'active' : ''; ?>"><i class="fas fa-chart-bar me-2"></i> Reports</a>
+                <?php endif; ?>
                 <?php if (isAdmin()): ?>
                 <a href="?page=admin" class="nav-link <?php echo $page === 'admin' ? 'active' : ''; ?>"><i class="fas fa-cog me-2"></i> Admin</a>
                 <?php endif; ?>
@@ -174,14 +216,24 @@ if ($page === 'logout') {
                             <div class="p-2 border-bottom">
                                 <strong>Notifications</strong>
                                 <?php if (!empty($unreadCount) && $unreadCount > 0): ?>
-                                <a href="?page=notifications&mark_read=1" class="float-end small">Mark all read</a>
+                                <a href="?page=<?php echo urlencode($page); ?>&mark_read=1" class="float-end small">Mark all read</a>
                                 <?php endif; ?>
                             </div>
                             <?php if (!empty($recentNotifications)): ?>
                                 <?php foreach ($recentNotifications as $n): ?>
+                                <?php
+                                $notificationColor = [
+                                    'success' => 'success',
+                                    'warning' => 'warning',
+                                    'error' => 'danger',
+                                    'danger' => 'danger',
+                                    'primary' => 'primary',
+                                    'info' => 'primary'
+                                ][$n['type'] ?? 'info'] ?? 'primary';
+                                ?>
                                 <a class="dropdown-item <?php echo $n['is_read'] ? '' : 'bg-light'; ?>" href="<?php echo $n['link'] ?? '#'; ?>">
                                     <div class="d-flex align-items-start">
-                                        <i class="fas fa-circle text-<?php echo $n['type'] ?? 'primary'; ?> me-2 mt-1" style="font-size: 8px;"></i>
+                                        <i class="fas fa-circle text-<?php echo $notificationColor; ?> me-2 mt-1" style="font-size: 8px;"></i>
                                         <div>
                                             <div class="small fw-bold"><?php echo sanitize($n['title']); ?></div>
                                             <div class="small text-muted text-truncate" style="max-width: 220px;"><?php echo sanitize($n['message']); ?></div>
@@ -218,9 +270,17 @@ if ($page === 'logout') {
             <div class="p-4">
 <?php endif; ?>
 <?php
-$pageFile = 'pages/' . $page . '.php';
-if (file_exists($pageFile)) { include $pageFile; }
-else { echo '<div class="alert alert-danger">Page not found</div>'; }
+if ($removedPageMessage) {
+    echo '<div class="alert alert-warning">' . sanitize($removedPageMessage) . '</div>';
+}
+
+$pageFile = __DIR__ . '/pages/' . $page . '.php';
+
+if (file_exists($pageFile)) {
+    include $pageFile;
+} else {
+    echo '<div class="alert alert-danger">Page not found</div>';
+}
 ?>
 <?php if (isLoggedIn()): ?>
             </div>
@@ -235,31 +295,31 @@ else { echo '<div class="alert alert-danger">Page not found</div>'; }
     const themeToggle = document.getElementById('themeToggle');
     const themeIcon = document.getElementById('themeIcon');
     
-    // Check for saved theme preference or default to light
-    const savedTheme = localStorage.getItem('theme') || 'light';
-    if (savedTheme === 'dark') {
-        document.documentElement.setAttribute('data-theme', 'dark');
-        themeIcon.classList.remove('fa-moon');
-        themeIcon.classList.add('fa-sun');
-    }
-    
-    // Toggle theme on button click
-    themeToggle.addEventListener('click', function() {
-        const currentTheme = document.documentElement.getAttribute('data-theme');
-        const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
-        
-        if (newTheme === 'dark') {
+    if (themeToggle && themeIcon) {
+        const savedTheme = localStorage.getItem('theme') || 'light';
+        if (savedTheme === 'dark') {
             document.documentElement.setAttribute('data-theme', 'dark');
-            localStorage.setItem('theme', 'dark');
             themeIcon.classList.remove('fa-moon');
             themeIcon.classList.add('fa-sun');
-        } else {
-            document.documentElement.removeAttribute('data-theme');
-            localStorage.setItem('theme', 'light');
-            themeIcon.classList.remove('fa-sun');
-            themeIcon.classList.add('fa-moon');
         }
-    });
+        
+        themeToggle.addEventListener('click', function() {
+            const currentTheme = document.documentElement.getAttribute('data-theme');
+            const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
+            
+            if (newTheme === 'dark') {
+                document.documentElement.setAttribute('data-theme', 'dark');
+                localStorage.setItem('theme', 'dark');
+                themeIcon.classList.remove('fa-moon');
+                themeIcon.classList.add('fa-sun');
+            } else {
+                document.documentElement.removeAttribute('data-theme');
+                localStorage.setItem('theme', 'light');
+                themeIcon.classList.remove('fa-sun');
+                themeIcon.classList.add('fa-moon');
+            }
+        });
+    }
 </script>
 </body>
 </html>

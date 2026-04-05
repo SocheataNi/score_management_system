@@ -4,18 +4,21 @@ require_once 'config/config.php';
 $error = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $username = $_POST['username'] ?? '';
-    $password = $_POST['password'] ?? '';
-    
-    if (empty($username) || empty($password)) {
-        $error = 'Please enter username and password';
+    if (!verifyCSRFToken($_POST['csrf_token'] ?? '')) {
+        $error = 'Invalid request. Please refresh and try again.';
     } else {
-        $user = new User();
-        // Auto-detect role based on input
-        if ($user->login($username, $password)) {
-            redirect('index.php');
+        $username = $_POST['username'] ?? '';
+        $password = $_POST['password'] ?? '';
+        
+        if (empty($username) || empty($password)) {
+            $error = 'Please enter username and password';
         } else {
-            $error = 'Invalid credentials. Please check your login information.';
+            $user = new User();
+            if ($user->login($username, $password)) {
+                redirect('index.php');
+            } else {
+                $error = 'Invalid credentials. Please check your login information.';
+            }
         }
     }
 }
@@ -46,6 +49,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <?php endif; ?>
             
             <form method="POST">
+                <input type="hidden" name="csrf_token" value="<?php echo generateCSRFToken(); ?>">
                 <div class="mb-3">
                     <label class="form-label"><i class="fas fa-user me-1"></i> Username / ID</label>
                     <input type="text" name="username" class="form-control" placeholder="Enter username, student ID, or student ID:parent name" required autofocus>

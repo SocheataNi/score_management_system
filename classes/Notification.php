@@ -29,11 +29,19 @@ class Notification {
     public function create($data) {
         try {
             if (!$this->tableExists()) return false;
+            $type = $data['type'] ?? 'info';
+            if ($type === 'danger') {
+                $type = 'error';
+            }
+            if (!in_array($type, ['info', 'warning', 'error', 'success'], true)) {
+                $type = 'info';
+            }
+            
             return $this->db->insert('notifications', [
                 'user_id' => $data['user_id'],
                 'title' => $data['title'],
                 'message' => $data['message'],
-                'type' => $data['type'] ?? 'info',
+                'type' => $type,
                 'link' => $data['link'] ?? null
             ]);
         } catch (Exception $e) {

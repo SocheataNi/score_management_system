@@ -36,10 +36,9 @@ try {
                 'code' => $p['code'],
                 'description' => $p['description'],
                 'owner_id' => 1,
-                'timeline_start' => date('Y-m-01'),
-                'timeline_end' => date('Y-m-d', strtotime('+3 months')),
+                'start_date' => date('Y-m-01'),
+                'end_date' => date('Y-m-d', strtotime('+3 months')),
                 'budget' => $p['budget'],
-                'goals' => 'Achieve project objectives on time and within budget',
                 'status' => 'active',
                 'priority' => ['critical', 'high', 'medium', 'low', 'medium'][array_rand(['critical', 'high', 'medium', 'low', 'medium'])]
             ]);
@@ -76,7 +75,10 @@ try {
                     'category' => 'scope',
                     'severity' => ['low', 'medium', 'high'][array_rand(['low', 'medium', 'high'])],
                     'probability' => 'medium',
+                    'impact' => 'medium',
+                    'owner_id' => 1,
                     'status' => 'identified',
+                    'check' => 'open',
                     'created_by' => 1
                 ]);
             }

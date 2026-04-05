@@ -8,83 +8,99 @@ $user = new User();
 $student = new Student();
 
 $orgId = $_SESSION['organization_id'] ?? 1;
-$action = $_GET['action'] ?? 'list';
+$currentRole = $_SESSION['role'] ?? '';
+$canManageClasses = in_array($currentRole, ['admin', 'teacher']);
+$action = $_POST['action'] ?? $_GET['action'] ?? 'list';
 
 // Handle form submissions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!verifyCSRFToken($_POST['csrf_token'] ?? '')) {
         echo '<div class="alert alert-danger">Invalid token</div>';
     } elseif ($action === 'save') {
-        $data = [
-            'organization_id' => $orgId,
-            'name' => $_POST['name'],
-            'code' => strtoupper($_POST['code']),
-            'description' => $_POST['description'],
-            'teacher_id' => $_POST['teacher_id'] ?: null,
-            'room' => $_POST['room'],
-            'schedule' => $_POST['schedule'],
-            'academic_year' => $_POST['academic_year'],
-            'semester' => $_POST['semester']
-        ];
-        
-        // Check if code already exists
-        $existing = $classModel->getByCode($data['code']);
-        if ($existing) {
-            echo '<div class="alert alert-danger">Class code already exists!</div>';
+        if (!$canManageClasses) {
+            echo '<div class="alert alert-danger">Access denied</div>';
         } else {
-            $classModel->create($data);
-            echo '<div class="alert alert-success">Class created successfully!</div>';
-            $action = 'list';
-        }
-    } elseif ($action === 'update' && isset($_POST['id'])) {
-        $data = [
-            'name' => $_POST['name'],
-            'description' => $_POST['description'],
-            'teacher_id' => $_POST['teacher_id'] ?: null,
-            'room' => $_POST['room'],
-            'schedule' => $_POST['schedule'],
-            'academic_year' => $_POST['academic_year'],
-            'semester' => $_POST['semester']
-        ];
-        $classModel->update($_POST['id'], $data);
-        echo '<div class="alert alert-success">Class updated successfully!</div>';
-        $action = 'list';
-    } elseif ($action === 'add_student' && isset($_POST['class_id'])) {
-        $studentId = $_POST['student_id'];
-        $classId = $_POST['class_id'];
-        
-        // Check if student is already in class
-        $students = $classModel->getStudents($classId);
-        $exists = false;
-        foreach ($students as $s) {
-            if ($s['id'] == $studentId) {
-                $exists = true;
-                break;
+            $data = [
+                'organization_id' => $orgId,
+                'name' => $_POST['name'],
+                'code' => strtoupper($_POST['code']),
+                'description' => $_POST['description'],
+                'teacher_id' => $_POST['teacher_id'] ?: null,
+                'room' => $_POST['room'],
+                'schedule' => $_POST['schedule'],
+                'academic_year' => $_POST['academic_year'],
+                'semester' => $_POST['semester']
+            ];
+            
+            $existing = $classModel->getByCode($data['code']);
+            if ($existing) {
+                echo '<div class="alert alert-danger">Class code already exists!</div>';
+            } else {
+                $classModel->create($data);
+                echo '<div class="alert alert-success">Class created successfully!</div>';
+                $action = 'list';
             }
         }
-        
-        if ($exists) {
-            echo '<div class="alert alert-warning">Student is already in this class!</div>';
+    } elseif ($action === 'update' && isset($_POST['id'])) {
+        if (!$canManageClasses) {
+            echo '<div class="alert alert-danger">Access denied</div>';
         } else {
-            $classModel->addStudent($classId, $studentId);
-            echo '<div class="alert alert-success">Student added to class!</div>';
+            $data = [
+                'name' => $_POST['name'],
+                'description' => $_POST['description'],
+                'teacher_id' => $_POST['teacher_id'] ?: null,
+                'room' => $_POST['room'],
+                'schedule' => $_POST['schedule'],
+                'academic_year' => $_POST['academic_year'],
+                'semester' => $_POST['semester']
+            ];
+            $classModel->update($_POST['id'], $data);
+            echo '<div class="alert alert-success">Class updated successfully!</div>';
+            $action = 'list';
         }
-        $action = 'view';
-        $_GET['id'] = $classId;
+    } elseif ($action === 'add_student' && isset($_POST['class_id'])) {
+        if (!$canManageClasses) {
+            echo '<div class="alert alert-danger">Access denied</div>';
+        } else {
+            $studentId = intval($_POST['student_id']);
+            $classId = intval($_POST['class_id']);
+            
+            try {
+                $classModel->addStudent($classId, $studentId);
+                echo '<div class="alert alert-success">Student added to class!</div>';
+            } catch (Exception $e) {
+                echo '<div class="alert alert-warning">' . sanitize($e->getMessage()) . '</div>';
+            }
+            
+            $action = 'view';
+            $_GET['id'] = $classId;
+        }
     }
 }
 
 // Handle delete
 if ($action === 'delete' && isset($_GET['id'])) {
-    $classModel->delete($_GET['id']);
-    echo '<div class="alert alert-success">Class deleted successfully!</div>';
+    if (!$canManageClasses) {
+        echo '<div class="alert alert-danger">Access denied</div>';
+    } elseif (!verifyCSRFToken($_GET['csrf_token'] ?? '')) {
+        echo '<div class="alert alert-danger">Invalid token</div>';
+    } else {
+        $classModel->delete($_GET['id']);
+        echo '<div class="alert alert-success">Class deleted successfully!</div>';
+    }
     $action = 'list';
 }
 
 // Handle remove student
 if ($action === 'remove_student' && isset($_GET['class_id']) && isset($_GET['student_id'])) {
-    $classModel->removeStudent($_GET['class_id'], $_GET['student_id']);
-    echo '<div class="alert alert-success">Student removed from class!</div>';
+    if (!$canManageClasses) {
+        echo '<div class="alert alert-danger">Access denied</div>';
+    } elseif (!verifyCSRFToken($_GET['csrf_token'] ?? '')) {
+        echo '<div class="alert alert-danger">Invalid token</div>';
+    } else {
+        $classModel->removeStudent($_GET['class_id'], $_GET['student_id']);
+        echo '<div class="alert alert-success">Student removed from class!</div>';
+    }
     $action = 'view';
     $_GET['id'] = $_GET['class_id'];
 }
@@ -107,9 +123,11 @@ if ($action === 'view' && isset($_GET['id'])) {
 <?php if ($action === 'list'): ?>
 <div class="d-flex justify-content-between mb-4">
     <h4><i class="fas fa-chalkboard me-2"></i> Classes</h4>
+    <?php if ($canManageClasses): ?>
     <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#createModal">
         <i class="fas fa-plus me-1"></i> New Class
     </button>
+    <?php endif; ?>
 </div>
 
 <?php if (empty($classes)): ?>
@@ -142,11 +160,13 @@ if ($action === 'view' && isset($_GET['id'])) {
                 <a href="?page=classes&action=view&id=<?php echo $c['id']; ?>" class="btn btn-sm btn-outline-primary">
                     <i class="fas fa-eye"></i> View
                 </a>
-                <a href="?page=classes&action=delete&id=<?php echo $c['id']; ?>" 
+                <?php if ($canManageClasses): ?>
+                <a href="?page=classes&action=delete&id=<?php echo $c['id']; ?>&csrf_token=<?php echo urlencode(generateCSRFToken()); ?>" 
                    class="btn btn-sm btn-outline-danger"
                    onclick="return confirm('Are you sure you want to delete this class?')">
                     <i class="fas fa-trash"></i>
                 </a>
+                <?php endif; ?>
             </div>
         </div>
     </div>
@@ -154,6 +174,7 @@ if ($action === 'view' && isset($_GET['id'])) {
 </div>
 <?php endif; ?>
 
+<?php if ($canManageClasses): ?>
 <!-- Create Class Modal -->
 <div class="modal fade" id="createModal">
     <div class="modal-dialog">
@@ -221,6 +242,7 @@ if ($action === 'view' && isset($_GET['id'])) {
         </div>
     </div>
 </div>
+<?php endif; ?>
 
 <?php elseif ($action === 'view' && $classData): ?>
 <div class="mb-4">
@@ -250,9 +272,11 @@ if ($action === 'view' && isset($_GET['id'])) {
                 <p><strong><i class="fas fa-calendar-alt me-2"></i>Academic Year:</strong> <?php echo sanitize($classData['academic_year'] ?: '-'); ?></p>
                 <p><strong><i class="fas fa-clock me-2"></i>Semester:</strong> <?php echo sanitize($classData['semester'] ?: '-'); ?></p>
                 
+                <?php if ($canManageClasses): ?>
                 <button class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#editModal">
                     <i class="fas fa-edit me-1"></i> Edit Details
                 </button>
+                <?php endif; ?>
             </div>
         </div>
     </div>
@@ -261,9 +285,11 @@ if ($action === 'view' && isset($_GET['id'])) {
         <div class="card">
             <div class="card-header d-flex justify-content-between align-items-center">
                 <h5 class="mb-0">Students (<?php echo count($classStudents); ?>)</h5>
+                <?php if ($canManageClasses): ?>
                 <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addStudentModal">
                     <i class="fas fa-plus me-1"></i> Add Student
                 </button>
+                <?php endif; ?>
             </div>
             <div class="card-body">
                 <?php if (empty($classStudents)): ?>
@@ -288,11 +314,13 @@ if ($action === 'view' && isset($_GET['id'])) {
                                 <td><?php echo sanitize($s['email'] ?: '-'); ?></td>
                                 <td><?php echo formatDate($s['enrolled_at']); ?></td>
                                 <td>
-                                    <a href="?page=classes&action=remove_student&class_id=<?php echo $classData['id']; ?>&student_id=<?php echo $s['id']; ?>" 
+                                    <?php if ($canManageClasses): ?>
+                                    <a href="?page=classes&action=remove_student&class_id=<?php echo $classData['id']; ?>&student_id=<?php echo $s['id']; ?>&csrf_token=<?php echo urlencode(generateCSRFToken()); ?>" 
                                        class="btn btn-sm btn-outline-danger"
                                        onclick="return confirm('Remove this student from class?')">
                                         <i class="fas fa-times"></i>
                                     </a>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                             <?php endforeach; ?>
@@ -305,6 +333,7 @@ if ($action === 'view' && isset($_GET['id'])) {
     </div>
 </div>
 
+<?php if ($canManageClasses): ?>
 <!-- Edit Class Modal -->
 <div class="modal fade" id="editModal">
     <div class="modal-dialog">
@@ -410,4 +439,5 @@ if ($action === 'view' && isset($_GET['id'])) {
         </div>
     </div>
 </div>
+<?php endif; ?>
 <?php endif; ?>

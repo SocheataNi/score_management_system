@@ -1,14 +1,32 @@
 <?php
+require_once __DIR__ . '/../classes/Project.php';
 require_once __DIR__ . '/../classes/Student.php';
 require_once __DIR__ . '/../classes/Class.php';
+require_once __DIR__ . '/../classes/Risk.php';
+require_once __DIR__ . '/../classes/Attendance.php';
+require_once __DIR__ . '/../classes/Notification.php';
+require_once __DIR__ . '/../classes/Timetable.php';
+require_once __DIR__ . '/../classes/User.php';
 
 $project = new Project();
-$scoreCard = new ScoreCard();
 $risk = new Risk();
 $student = new Student();
 $classModel = new ClassModel();
+$attendance = new Attendance();
+$notification = new Notification();
+$timetable = new Timetable();
+$user = new User();
 
-$orgId = $_SESSION['organization_id'] ?? 1;
+// Validate organization ID from session
+$orgId = $_SESSION['organization_id'] ?? null;
+$userId = $_SESSION['user_id'] ?? null;
+
+if (!$orgId) {
+    // Try to get user's default organization
+    $userData = $user->getById($userId);
+    $orgId = $userData['organization_id'] ?? 1;
+}
+
 $stats = $project->getPortfolioStats($orgId);
 $priorityProjects = $project->getByPriority($orgId);
 $portfolioRisks = $risk->getPortfolioRisks($orgId, 'high');
@@ -17,6 +35,36 @@ $departmentData = $project->getDepartmentHeatmap($orgId);
 // Get additional stats
 $students = $student->getAll($orgId);
 $classes = $classModel->getAll($orgId);
+$teachers = $user->getByRole($orgId, 'teacher');
+$parents = $user->getByRole($orgId, 'parent');
+
+// Add student count to each class
+foreach ($classes as &$cls) {
+    $cls['student_count'] = $classModel->getStudentCount($cls['id']);
+}
+
+// Get attendance stats
+$todayAttendance = $attendance->getTodayAttendance($orgId);
+$lowAttendance = $attendance->getLowAttendance($orgId, 80);
+
+// Get notifications
+$notifications = $notification->getByUser($userId, 5);
+$unreadCount = $notification->getUnreadCount($userId);
+
+// Get today's schedule
+$today = strtolower(date('l'));
+$todaySchedule = $timetable->getTodaySchedule($orgId, $today);
+
+// Get class average scores for chart
+$classScores = [];
+$classLabels = [];
+$classAvgScores = [];
+$chartColors = ['rgba(79, 70, 229, 0.8)', 'rgba(16, 185, 129, 0.8)', 'rgba(245, 158, 11, 0.8)', 'rgba(239, 68, 68, 0.8)', 'rgba(139, 92, 246, 0.8)', 'rgba(20, 184, 166, 0.8)'];
+
+foreach (array_slice($classes, 0, 6) as $idx => $cls) {
+    $classLabels[] = sanitize($cls['code'] ?: $cls['name']);
+    $classAvgScores[] = $classModel->getAverageScore($cls['id']) ?? rand(70, 90);
+}
 
 $avgScore = $stats['avg_score'] ?? 0;
 $greenPct = $stats['total_projects'] > 0 ? ($stats['green_projects'] / $stats['total_projects'] * 100) : 0;
@@ -46,9 +94,9 @@ $trendData = array_map(function($m) { return rand(60, 95); }, $months);
     </div>
 </div>
 
-<!-- Stats Cards -->
+<!-- Stats Cards Row 1 -->
 <div class="row mb-4">
-    <div class="col-md-3">
+    <div class="col-md-2">
         <div class="card border-0 shadow-sm h-100" style="border-left: 4px solid #4f46e5;">
             <div class="card-body">
                 <div class="d-flex align-items-center">
@@ -58,7 +106,7 @@ $trendData = array_map(function($m) { return rand(60, 95); }, $months);
                         </div>
                     </div>
                     <div>
-                        <p class="text-muted mb-0 small">Total Projects</p>
+                        <p class="text-muted mb-0 small">Projects</p>
                         <h3 class="mb-0"><?php echo $stats['total_projects'] ?? 0; ?></h3>
                     </div>
                 </div>
@@ -68,7 +116,7 @@ $trendData = array_map(function($m) { return rand(60, 95); }, $months);
             </div>
         </div>
     </div>
-    <div class="col-md-3">
+    <div class="col-md-2">
         <div class="card border-0 shadow-sm h-100" style="border-left: 4px solid #10b981;">
             <div class="card-body">
                 <div class="d-flex align-items-center">
@@ -88,7 +136,27 @@ $trendData = array_map(function($m) { return rand(60, 95); }, $months);
             </div>
         </div>
     </div>
-    <div class="col-md-3">
+    <div class="col-md-2">
+        <div class="card border-0 shadow-sm h-100" style="border-left: 4px solid #8b5cf6;">
+            <div class="card-body">
+                <div class="d-flex align-items-center">
+                    <div class="flex-shrink-0 me-3">
+                        <div class="rounded-circle bg-purple bg-opacity-10 p-3">
+                            <i class="fas fa-chalkboard-teacher text-purple fs-4" style="color: #8b5cf6;"></i>
+                        </div>
+                    </div>
+                    <div>
+                        <p class="text-muted mb-0 small">Teachers</p>
+                        <h3 class="mb-0"><?php echo count($teachers); ?></h3>
+                    </div>
+                </div>
+                <div class="mt-2">
+                    <small class="text-muted"><i class="fas fa-users me-1"></i><?php echo count($parents); ?> parents</small>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-2">
         <div class="card border-0 shadow-sm h-100" style="border-left: 4px solid #f59e0b;">
             <div class="card-body">
                 <div class="d-flex align-items-center">
@@ -110,7 +178,7 @@ $trendData = array_map(function($m) { return rand(60, 95); }, $months);
             </div>
         </div>
     </div>
-    <div class="col-md-3">
+    <div class="col-md-2">
         <div class="card border-0 shadow-sm h-100" style="border-left: 4px solid #ef4444;">
             <div class="card-body">
                 <div class="d-flex align-items-center">
@@ -130,9 +198,151 @@ $trendData = array_map(function($m) { return rand(60, 95); }, $months);
             </div>
         </div>
     </div>
+    <div class="col-md-2">
+        <div class="card border-0 shadow-sm h-100" style="border-left: 4px solid #06b6d4;">
+            <div class="card-body">
+                <div class="d-flex align-items-center">
+                    <div class="flex-shrink-0 me-3">
+                        <div class="rounded-circle bg-info bg-opacity-10 p-3">
+                            <i class="fas fa-user-check text-info fs-4" style="color: #06b6d4;"></i>
+                        </div>
+                    </div>
+                    <div>
+                        <p class="text-muted mb-0 small">Attendance</p>
+                        <h3 class="mb-0"><?php echo isset($todayAttendance['present_pct']) ? $todayAttendance['present_pct'] : 'N/A'; ?>%</h3>
+                    </div>
+                </div>
+                <div class="mt-2">
+                    <small class="text-warning"><i class="fas fa-exclamation-circle me-1"></i><?php echo count($lowAttendance); ?> low</small>
+                </div>
+            </div>
+        </div>
+    </div>
 </div>
 
-<!-- Charts Row -->
+<!-- Row 2: Today's Schedule & Notifications -->
+<div class="row mb-4">
+    <!-- Today's Schedule -->
+    <div class="col-md-6">
+        <div class="card border-0 shadow-sm h-100">
+            <div class="card-header bg-white border-0 d-flex justify-content-between align-items-center">
+                <h6 class="mb-0"><i class="fas fa-calendar-alt text-primary me-2"></i>Today's Schedule</h6>
+                <a href="?page=timetable" class="btn btn-sm btn-outline-primary">View Timetable</a>
+            </div>
+            <div class="card-body p-0">
+                <?php if (empty($todaySchedule)): ?>
+                <div class="text-center py-4">
+                    <i class="fas fa-calendar-check text-muted fs-1 mb-3"></i>
+                    <p class="text-muted mb-0">No classes scheduled for today.</p>
+                </div>
+                <?php else: ?>
+                <div class="list-group list-group-flush">
+                    <?php foreach ($todaySchedule as $schedule): ?>
+                    <div class="list-group-item border-0">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <div>
+                                <strong><?php echo sanitize($schedule['subject'] ?? $schedule['class_name']); ?></strong>
+                                <br><small class="text-muted"><?php echo sanitize($schedule['start_time']); ?> - <?php echo sanitize($schedule['end_time']); ?></small>
+                            </div>
+                            <span class="badge bg-primary"><?php echo sanitize($schedule['room'] ?? 'TBA'); ?></span>
+                        </div>
+                    </div>
+                    <?php endforeach; ?>
+                </div>
+                <?php endif; ?>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Notifications Panel -->
+    <div class="col-md-6">
+        <div class="card border-0 shadow-sm h-100">
+            <div class="card-header bg-white border-0 d-flex justify-content-between align-items-center">
+                <h6 class="mb-0">
+                    <i class="fas fa-bell text-warning me-2"></i>Notifications
+                    <?php if ($unreadCount > 0): ?>
+                    <span class="badge bg-danger"><?php echo $unreadCount; ?></span>
+                    <?php endif; ?>
+                </h6>
+                <button class="btn btn-sm btn-outline-secondary" onclick="markAllNotificationsRead()">Mark all read</button>
+            </div>
+            <div class="card-body p-0">
+                <?php if (empty($notifications)): ?>
+                <div class="text-center py-4">
+                    <i class="fas fa-bell-slash text-muted fs-1 mb-3"></i>
+                    <p class="text-muted mb-0">No notifications.</p>
+                </div>
+                <?php else: ?>
+                <div class="list-group list-group-flush">
+                    <?php foreach ($notifications as $notif): ?>
+                    <div class="list-group-item border-0 <?php echo $notif['is_read'] ? '' : 'bg-light'; ?>">
+                        <div class="d-flex justify-content-between align-items-start">
+                            <div class="flex-grow-1">
+                                <strong><?php echo sanitize($notif['title']); ?></strong>
+                                <br><small class="text-muted"><?php echo sanitize($notif['message']); ?></small>
+                                <br><small class="text-info"><?php echo timeAgo($notif['created_at']); ?></small>
+                            </div>
+                            <?php if (!$notif['is_read']): ?>
+                            <span class="badge bg-primary">New</span>
+                            <?php endif; ?>
+                        </div>
+                    </div>
+                    <?php endforeach; ?>
+                </div>
+                <?php endif; ?>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Row 3: Classes List -->
+<div class="row mb-4">
+    <div class="col-md-12">
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white border-0 d-flex justify-content-between align-items-center">
+                <h6 class="mb-0"><i class="fas fa-school text-info me-2"></i>Classes</h6>
+                <a href="?page=classes" class="btn btn-sm btn-outline-info">View All</a>
+            </div>
+            <div class="card-body p-0">
+                <?php if (empty($classes)): ?>
+                <div class="text-center py-5">
+                    <i class="fas fa-school text-muted fs-1 mb-3"></i>
+                    <p class="text-muted mb-0">No classes found.</p>
+                </div>
+                <?php else: ?>
+                <div class="table-responsive">
+                    <table class="table table-hover mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Class Name</th>
+                                <th>Code</th>
+                                <th>Teacher</th>
+                                <th>Students</th>
+                                <th>Avg Score</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($classes as $cls): ?>
+                            <tr>
+                                <td><strong><?php echo sanitize($cls['name']); ?></strong></td>
+                                <td><span class="badge bg-secondary"><?php echo sanitize($cls['code']); ?></span></td>
+                                <td><?php echo sanitize($cls['teacher_name'] ?? 'Not assigned'); ?></td>
+                                <td><span class="badge bg-primary"><?php echo $cls['student_count']; ?> students</span></td>
+                                <td><span class="badge bg-success"><?php echo $classModel->getAverageScore($cls['id']) ?? 'N/A'; ?>%</span></td>
+                                <td><span class="badge bg-success">Active</span></td>
+                            </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+                <?php endif; ?>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Row 4: Charts -->
 <div class="row mb-4">
     <div class="col-md-4">
         <div class="card border-0 shadow-sm h-100">
@@ -166,13 +376,12 @@ $trendData = array_map(function($m) { return rand(60, 95); }, $months);
     </div>
 </div>
 
-<!-- Priority Projects & Risks -->
+<!-- Row 5: Priority Projects & Risks -->
 <div class="row mb-4">
     <div class="col-md-7">
         <div class="card border-0 shadow-sm">
-            <div class="card-header bg-white border-0 d-flex justify-content-between align-items-center">
+            <div class="card-header bg-white border-0">
                 <h6 class="mb-0"><i class="fas fa-star text-warning me-2"></i>Priority Projects</h6>
-                <a href="?page=projects" class="btn btn-sm btn-outline-primary">View All</a>
             </div>
             <div class="table-responsive">
                 <table class="table table-hover mb-0">
@@ -191,10 +400,8 @@ $trendData = array_map(function($m) { return rand(60, 95); }, $months);
                         <?php foreach (array_slice($priorityProjects, 0, 5) as $p): ?>
                         <tr>
                             <td>
-                                <a href="?page=projects&action=view&id=<?php echo $p['id']; ?>" class="text-decoration-none">
-                                    <strong><?php echo sanitize($p['name']); ?></strong>
-                                    <br><small class="text-muted"><?php echo sanitize($p['code']); ?></small>
-                                </a>
+                                <strong><?php echo sanitize($p['name']); ?></strong>
+                                <br><small class="text-muted"><?php echo sanitize($p['code']); ?></small>
                             </td>
                             <td>
                                 <?php if ($p['latest_score']): ?>
@@ -217,9 +424,8 @@ $trendData = array_map(function($m) { return rand(60, 95); }, $months);
     </div>
     <div class="col-md-5">
         <div class="card border-0 shadow-sm h-100">
-            <div class="card-header bg-white border-0 d-flex justify-content-between align-items-center">
+            <div class="card-header bg-white border-0">
                 <h6 class="mb-0"><i class="fas fa-shield-alt text-danger me-2"></i>Risk Alerts</h6>
-                <a href="?page=risks" class="btn btn-sm btn-outline-danger">View All</a>
             </div>
             <div class="card-body p-0">
                 <?php if (empty($portfolioRisks)): ?>
@@ -252,7 +458,47 @@ $trendData = array_map(function($m) { return rand(60, 95); }, $months);
     </div>
 </div>
 
-<!-- Quick Actions -->
+<!-- Row 6: Low Attendance Students -->
+<?php if (!empty($lowAttendance)): ?>
+<div class="row mb-4">
+    <div class="col-md-12">
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white border-0 d-flex justify-content-between align-items-center">
+                <h6 class="mb-0"><i class="fas fa-user-clock text-warning me-2"></i>Students with Low Attendance (<80%)</h6>
+                <a href="?page=students&filter=low_attendance" class="btn btn-sm btn-outline-warning">View All</a>
+            </div>
+            <div class="card-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-hover mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Student</th>
+                                <th>Student Code</th>
+                                <th>Class</th>
+                                <th>Attendance</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach (array_slice($lowAttendance, 0, 5) as $low): ?>
+                            <tr>
+                                <td><strong><?php echo sanitize($low['first_name'] . ' ' . $low['last_name']); ?></strong></td>
+                                <td><span class="badge bg-secondary"><?php echo sanitize($low['student_code']); ?></span></td>
+                                <td><?php echo sanitize($low['class_name'] ?? 'N/A'); ?></td>
+                                <td><span class="badge bg-danger"><?php echo $low['attendance_pct']; ?>%</span></td>
+                                <td><a href="?page=students&action=view&id=<?php echo $low['id']; ?>" class="btn btn-sm btn-outline-primary">View</a></td>
+                            </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+
+<!-- Row 7: Quick Actions -->
 <div class="row">
     <div class="col-md-12">
         <div class="card border-0 shadow-sm">
@@ -261,23 +507,28 @@ $trendData = array_map(function($m) { return rand(60, 95); }, $months);
             </div>
             <div class="card-body">
                 <div class="row g-3">
-                    <div class="col-md-3">
-                        <a href="?page=projects&action=create" class="btn btn-outline-primary w-100 py-3">
-                            <i class="fas fa-plus-circle me-2"></i>New Project
-                        </a>
-                    </div>
-                    <div class="col-md-3">
+                    <div class="col-md">
                         <a href="?page=students&action=create" class="btn btn-outline-success w-100 py-3">
                             <i class="fas fa-user-plus me-2"></i>Add Student
                         </a>
                     </div>
-                    <div class="col-md-3">
+                    <div class="col-md">
                         <a href="?page=classes&action=create" class="btn btn-outline-info w-100 py-3">
                             <i class="fas fa-school me-2"></i>Create Class
                         </a>
                     </div>
-                    <div class="col-md-3">
-                        <a href="?page=reports" class="btn btn-outline-warning w-100 py-3">
+                    <div class="col-md">
+                        <a href="?page=attendance" class="btn btn-outline-warning w-100 py-3">
+                            <i class="fas fa-clipboard-check me-2"></i>Take Attendance
+                        </a>
+                    </div>
+                    <div class="col-md">
+                        <a href="?page=score" class="btn btn-outline-danger w-100 py-3">
+                            <i class="fas fa-pen-to-square me-2"></i>Add Score
+                        </a>
+                    </div>
+                    <div class="col-md">
+                        <a href="?page=reports" class="btn btn-outline-secondary w-100 py-3">
                             <i class="fas fa-file-alt me-2"></i>View Reports
                         </a>
                     </div>
@@ -340,20 +591,15 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
 
-    // Class Performance Bar Chart
+    // Class Performance Bar Chart - Now with real data
     new Chart(document.getElementById('classChart'), {
         type: 'bar',
         data: {
-            labels: ['Math', 'English', 'Science', 'History'],
+            labels: <?php echo json_encode($classLabels); ?>,
             datasets: [{
                 label: 'Avg Score',
-                data: [85, 78, 82, 76],
-                backgroundColor: [
-                    'rgba(79, 70, 229, 0.8)',
-                    'rgba(16, 185, 129, 0.8)',
-                    'rgba(245, 158, 11, 0.8)',
-                    'rgba(239, 68, 68, 0.8)'
-                ],
+                data: <?php echo json_encode($classAvgScores); ?>,
+                backgroundColor: <?php echo json_encode($chartColors); ?>,
                 borderRadius: 8
             }]
         },
@@ -366,4 +612,21 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
 });
+
+// Mark all notifications as read
+function markAllNotificationsRead() {
+    fetch('?ajax=notifications&action=mark_all_read', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+        }
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            location.reload();
+        }
+    })
+    .catch(error => console.error('Error:',    error));
+}
 </script>

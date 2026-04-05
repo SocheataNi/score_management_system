@@ -18,9 +18,9 @@ echo "<div class='card'>";
 echo "<div class='card-header bg-primary text-white'><h4 class='mb-0'>Database Setup - Project Scoring System</h4></div>";
 echo "<div class='card-body'>";
 
-$db_host = 'localhost';
+$db_host = '127.0.0.1';
 $db_user = 'root';
-$db_pass = '123456';
+$db_pass = '';
 $db_name = 'score_system';
 
 try {

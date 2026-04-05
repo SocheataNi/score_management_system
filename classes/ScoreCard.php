@@ -11,9 +11,19 @@ class ScoreCard {
     }
     
     public function getTemplates($organizationId = null) {
-        return $this->db->fetchAll(
-            "SELECT st.*, u.username as created_by_name FROM scorecard_templates st JOIN users u ON st.created_by = u.id ORDER BY st.is_default DESC"
-        );
+        $sql = "SELECT st.*, u.username as created_by_name
+                FROM scorecard_templates st
+                JOIN users u ON st.created_by = u.id";
+        $params = [];
+        
+        if ($organizationId) {
+            $sql .= " WHERE st.organization_id = ?";
+            $params[] = $organizationId;
+        }
+        
+        $sql .= " ORDER BY st.is_default DESC, st.name";
+        
+        return $this->db->fetchAll($sql, $params);
     }
     
     public function getTemplateById($id) {
@@ -158,20 +168,27 @@ class ScoreCard {
         $latestScore = $this->db->fetchRow("SELECT * FROM project_scores WHERE project_id = ? ORDER BY period_end DESC LIMIT 1", [$projectId]);
         if (!$latestScore || !$latestScore['score_details']) return [];
         
-        $details = json_decode($latestScore['score_details'], true);
+        $details = array_values(json_decode($latestScore['score_details'], true) ?: []);
         usort($details, function($a, $b) { return $b['score'] - $a['score']; });
         
         return ['highest' => array_slice($details, 0, 2), 'lowest' => array_slice($details, -2)];
     }
     
     public function getPortfolioScores($organizationId = null) {
-        return $this->db->fetchAll(
-            "SELECT p.id, p.name, p.code, p.status, p.priority, s.overall_score, s.rag_status, s.period_end, u.full_name as owner_name
-             FROM projects p
-             LEFT JOIN (SELECT project_id, overall_score, rag_status, period_end FROM project_scores WHERE id IN (SELECT MAX(id) FROM project_scores GROUP BY project_id)) s ON p.id = s.project_id
-             JOIN users u ON p.owner_id = u.id
-             WHERE p.is_archived = 0
-             ORDER BY s.overall_score ASC, p.priority DESC"
-        );
+        $sql = "SELECT p.id, p.name, p.code, p.status, p.priority, s.overall_score, s.rag_status, s.period_end, u.full_name as owner_name
+                FROM projects p
+                LEFT JOIN (SELECT project_id, overall_score, rag_status, period_end FROM project_scores WHERE id IN (SELECT MAX(id) FROM project_scores GROUP BY project_id)) s ON p.id = s.project_id
+                JOIN users u ON p.owner_id = u.id
+                WHERE p.is_archived = 0";
+        $params = [];
+        
+        if ($organizationId) {
+            $sql .= " AND p.organization_id = ?";
+            $params[] = $organizationId;
+        }
+        
+        $sql .= " ORDER BY s.overall_score ASC, p.priority DESC";
+        
+        return $this->db->fetchAll($sql, $params);
     }
 }

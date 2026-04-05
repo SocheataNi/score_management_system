@@ -8,73 +8,117 @@ $classModel = new ClassModel();
 $attendance = new Attendance();
 
 $orgId = $_SESSION['organization_id'] ?? 1;
-$action = $_GET['action'] ?? 'list';
+$currentRole = $_SESSION['role'] ?? '';
+$canManageStudents = in_array($currentRole, ['admin', 'teacher']);
+$action = $_POST['action'] ?? $_GET['action'] ?? 'list';
 
 // Handle form submissions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!verifyCSRFToken($_POST['csrf_token'] ?? '')) {
         echo '<div class="alert alert-danger">Invalid token</div>';
     } elseif ($action === 'save') {
-        $data = [
-            'organization_id' => $orgId,
-            'student_code' => strtoupper($_POST['student_code']),
-            'first_name' => $_POST['first_name'],
-            'last_name' => $_POST['last_name'],
-            'email' => $_POST['email'],
-            'phone' => $_POST['phone'],
-            'date_of_birth' => $_POST['date_of_birth'] ?: null,
-            'gender' => $_POST['gender'] ?? 'male',
-            'address' => $_POST['address'],
-            'guardian_name' => $_POST['guardian_name'],
-            'guardian_phone' => $_POST['guardian_phone']
-        ];
-        
-        // Check if student code already exists
-        $existing = $student->getByCode($data['student_code']);
-        if ($existing) {
-            echo '<div class="alert alert-danger">Student code already exists!</div>';
+        if (!$canManageStudents) {
+            echo '<div class="alert alert-danger">Access denied</div>';
         } else {
-            $student->create($data);
-            echo '<div class="alert alert-success">Student created successfully!</div>';
-            $action = 'list';
+            $studentCode = strtoupper($_POST['student_code']);
+            $password = $_POST['password'] ?? '';
+            
+            if (!preg_match('/^[A-Z0-9]{3,20}$/', $studentCode)) {
+                echo '<div class="alert alert-danger">Invalid student code format! Use 3-20 alphanumeric characters.</div>';
+            } elseif (empty($_POST['first_name']) || empty($_POST['last_name'])) {
+                echo '<div class="alert alert-danger">First name and last name are required!</div>';
+            } elseif (!empty($password) && !preg_match('/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$/', $password)) {
+                echo '<div class="alert alert-danger">Password must be at least 8 characters with uppercase, lowercase, number, and special character!</div>';
+            } else {
+                $data = [
+                    'organization_id' => $orgId,
+                    'student_code' => $studentCode,
+                    'first_name' => $_POST['first_name'],
+                    'last_name' => $_POST['last_name'],
+                    'email' => $_POST['email'],
+                    'phone' => $_POST['phone'],
+                    'date_of_birth' => $_POST['date_of_birth'] ?: null,
+                    'gender' => $_POST['gender'] ?? 'male',
+                    'address' => $_POST['address'],
+                    'guardian_name' => $_POST['guardian_name'],
+                    'guardian_phone' => $_POST['guardian_phone']
+                ];
+                
+                $data['password_hash'] = password_hash(!empty($password) ? $password : $studentCode . '123', PASSWORD_DEFAULT);
+                
+                $existing = $student->getByCode($data['student_code']);
+                if ($existing) {
+                    echo '<div class="alert alert-danger">Student code already exists!</div>';
+                } else {
+                    $newStudentId = $student->createAndGetId($data);
+                    header('Location: ?page=students&action=view&id=' . $newStudentId);
+                    exit;
+                }
+            }
         }
     } elseif ($action === 'update' && isset($_POST['id'])) {
-        $data = [
-            'first_name' => $_POST['first_name'],
-            'last_name' => $_POST['last_name'],
-            'email' => $_POST['email'],
-            'phone' => $_POST['phone'],
-            'date_of_birth' => $_POST['date_of_birth'] ?: null,
-            'gender' => $_POST['gender'] ?? 'male',
-            'address' => $_POST['address'],
-            'guardian_name' => $_POST['guardian_name'],
-            'guardian_phone' => $_POST['guardian_phone']
-        ];
-        $student->update($_POST['id'], $data);
-        echo '<div class="alert alert-success">Student updated successfully!</div>';
-        $action = 'list';
+        // Validate student ID
+        if (!is_numeric($_POST['id']) || intval($_POST['id']) <= 0) {
+            echo '<div class="alert alert-danger">Invalid student ID</div>';
+        } elseif (!$canManageStudents) {
+            echo '<div class="alert alert-danger">Access denied</div>';
+        } else {
+            $data = [
+                'first_name' => $_POST['first_name'],
+                'last_name' => $_POST['last_name'],
+                'email' => $_POST['email'],
+                'phone' => $_POST['phone'],
+                'date_of_birth' => $_POST['date_of_birth'] ?: null,
+                'gender' => $_POST['gender'] ?? 'male',
+                'address' => $_POST['address'],
+                'guardian_name' => $_POST['guardian_name'],
+                'guardian_phone' => $_POST['guardian_phone']
+            ];
+            
+            // Handle password update if provided
+            if (!empty($_POST['password'])) {
+                if (!preg_match('/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$/', $_POST['password'])) {
+                    echo '<div class="alert alert-danger">Password must be at least 8 characters with uppercase, lowercase, number, and special character!</div>';
+                } else {
+                    $data['password_hash'] = password_hash($_POST['password'], PASSWORD_DEFAULT);
+                }
+            }
+            
+            $student->update(intval($_POST['id']), $data);
+            echo '<div class="alert alert-success">Student updated successfully!</div>';
+            $action = 'list';
+        }
     } elseif ($action === 'attendance' && isset($_POST['record_attendance'])) {
-        // Record attendance
-        try {
-            $attendance->record([
-                'student_id' => $_POST['student_id'],
-                'class_id' => $_POST['class_id'],
-                'date' => $_POST['date'],
-                'status' => $_POST['status'],
-                'notes' => $_POST['notes'],
-                'recorded_by' => $_SESSION['user_id']
-            ]);
-            echo '<div class="alert alert-success">Attendance recorded!</div>';
-        } catch (Exception $e) {
-            echo '<div class="alert alert-warning">Attendance system not available. Please run the database upgrade.</div>';
+        if (!$canManageStudents) {
+            echo '<div class="alert alert-danger">Access denied</div>';
+        } else {
+            try {
+                $attendance->record([
+                    'student_id' => intval($_POST['student_id']),
+                    'class_id' => intval($_POST['class_id']),
+                    'date' => $_POST['date'],
+                    'status' => $_POST['status'],
+                    'notes' => $_POST['notes'],
+                    'recorded_by' => $_SESSION['user_id']
+                ]);
+                echo '<div class="alert alert-success">Attendance recorded!</div>';
+            } catch (Exception $e) {
+                echo '<div class="alert alert-warning">Attendance system not available. Please run the database upgrade.</div>';
+            }
         }
     }
 }
 
 // Handle delete
 if ($action === 'delete' && isset($_GET['id'])) {
-    $student->delete($_GET['id']);
-    echo '<div class="alert alert-success">Student deleted successfully!</div>';
+    if (!$canManageStudents) {
+        echo '<div class="alert alert-danger">Access denied</div>';
+    } elseif (!verifyCSRFToken($_GET['csrf_token'] ?? '')) {
+        echo '<div class="alert alert-danger">Invalid token</div>';
+    } else {
+        $student->delete($_GET['id']);
+        echo '<div class="alert alert-success">Student deleted successfully!</div>';
+    }
     $action = 'list';
 }
 
@@ -101,9 +145,11 @@ if ($action === 'view' && isset($_GET['id'])) {
         <h4><i class="fas fa-user-graduate me-2"></i> Students</h4>
     </div>
     <div>
+        <?php if ($canManageStudents): ?>
         <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#createModal">
             <i class="fas fa-plus me-1"></i> New Student
         </button>
+        <?php endif; ?>
     </div>
 </div>
 
@@ -131,6 +177,7 @@ if ($action === 'view' && isset($_GET['id'])) {
                 <tr>
                     <th>Student Code</th>
                     <th>Name</th>
+                    <th>Class</th>
                     <th>Email</th>
                     <th>Phone</th>
                     <th>Gender</th>
@@ -142,6 +189,7 @@ if ($action === 'view' && isset($_GET['id'])) {
                 <tr>
                     <td><strong><?php echo sanitize($s['student_code']); ?></strong></td>
                     <td><?php echo sanitize($s['first_name'] . ' ' . $s['last_name']); ?></td>
+                    <td><?php echo sanitize($s['class_name'] ?: '-'); ?></td>
                     <td><?php echo sanitize($s['email'] ?: '-'); ?></td>
                     <td><?php echo sanitize($s['phone'] ?: '-'); ?></td>
                     <td><?php echo ucfirst($s['gender']); ?></td>
@@ -149,11 +197,13 @@ if ($action === 'view' && isset($_GET['id'])) {
                         <a href="?page=students&action=view&id=<?php echo $s['id']; ?>" class="btn btn-sm btn-outline-primary">
                             <i class="fas fa-eye"></i>
                         </a>
-                        <a href="?page=students&action=delete&id=<?php echo $s['id']; ?>" 
+                        <?php if ($canManageStudents): ?>
+                        <a href="?page=students&action=delete&id=<?php echo $s['id']; ?>&csrf_token=<?php echo urlencode(generateCSRFToken()); ?>" 
                            class="btn btn-sm btn-outline-danger"
                            onclick="return confirm('Are you sure you want to delete this student?')">
                             <i class="fas fa-trash"></i>
                         </a>
+                        <?php endif; ?>
                     </td>
                 </tr>
                 <?php endforeach; ?>
@@ -163,6 +213,7 @@ if ($action === 'view' && isset($_GET['id'])) {
 </div>
 <?php endif; ?>
 
+<?php if ($canManageStudents): ?>
 <!-- Create Student Modal -->
 <div class="modal fade" id="createModal">
     <div class="modal-dialog">
@@ -181,12 +232,23 @@ if ($action === 'view' && isset($_GET['id'])) {
                             <input type="text" name="student_code" class="form-control" placeholder="e.g., STU001" required>
                         </div>
                         <div class="col-md-6 mb-3">
+                            <label class="form-label">Password</label>
+                            <input type="password" name="password" class="form-control" placeholder="Leave blank for default ([code]123)">
+                            <small class="text-muted">Default: [student_code]123</small>
+                        </div>
+                    </div>
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
                             <label class="form-label">Gender</label>
                             <select name="gender" class="form-select">
                                 <option value="male">Male</option>
                                 <option value="female">Female</option>
                                 <option value="other">Other</option>
                             </select>
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label">Date of Birth</label>
+                            <input type="date" name="date_of_birth" class="form-control">
                         </div>
                     </div>
                     <div class="row">
@@ -208,10 +270,6 @@ if ($action === 'view' && isset($_GET['id'])) {
                             <label class="form-label">Phone</label>
                             <input type="text" name="phone" class="form-control">
                         </div>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label">Date of Birth</label>
-                        <input type="date" name="date_of_birth" class="form-control">
                     </div>
                     <div class="mb-3">
                         <label class="form-label">Address</label>
@@ -238,6 +296,7 @@ if ($action === 'view' && isset($_GET['id'])) {
         </div>
     </div>
 </div>
+<?php endif; ?>
 
 <?php elseif ($action === 'view' && $studentData): ?>
 <?php
@@ -280,9 +339,11 @@ $activeTab = $_GET['tab'] ?? 'classes';
                 <p><strong><i class="fas fa-user me-2"></i>Name:</strong> <?php echo sanitize($studentData['guardian_name'] ?: '-'); ?></p>
                 <p><strong><i class="fas fa-phone me-2"></i>Phone:</strong> <?php echo sanitize($studentData['guardian_phone'] ?: '-'); ?></p>
                 
+                <?php if ($canManageStudents): ?>
                 <button class="btn btn-outline-primary btn-sm mt-3" data-bs-toggle="modal" data-bs-target="#editModal">
                     <i class="fas fa-edit me-1"></i> Edit Details
                 </button>
+                <?php endif; ?>
             </div>
         </div>
     </div>
@@ -348,9 +409,11 @@ $activeTab = $_GET['tab'] ?? 'classes';
         <div class="card">
             <div class="card-header d-flex justify-content-between">
                 <h5 class="mb-0">Attendance Summary</h5>
+                <?php if ($canManageStudents): ?>
                 <button class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#attendanceModal">
                     <i class="fas fa-plus me-1"></i> Record Attendance
                 </button>
+                <?php endif; ?>
             </div>
             <div class="card-body">
                 <?php if (empty($studentAttendance)): ?>
@@ -414,6 +477,7 @@ $activeTab = $_GET['tab'] ?? 'classes';
                 <div class="modal-content">
                     <div class="modal-header"><h5 class="modal-title">Record Attendance</h5><button class="btn-close" data-bs-dismiss="modal"></button></div>
                     <form method="POST">
+                        <input type="hidden" name="csrf_token" value="<?php echo generateCSRFToken(); ?>">
                         <input type="hidden" name="action" value="attendance">
                         <input type="hidden" name="record_attendance" value="1">
                         <input type="hidden" name="student_id" value="<?php echo $_GET['id']; ?>">
@@ -467,6 +531,7 @@ $activeTab = $_GET['tab'] ?? 'classes';
     </div>
 </div>
 
+<?php if ($canManageStudents): ?>
 <!-- Edit Student Modal -->
 <div class="modal fade" id="editModal">
     <div class="modal-dialog">
@@ -539,4 +604,5 @@ $activeTab = $_GET['tab'] ?? 'classes';
         </div>
     </div>
 </div>
+<?php endif; ?>
 <?php endif; ?>

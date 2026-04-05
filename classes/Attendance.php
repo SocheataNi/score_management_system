@@ -188,4 +188,40 @@ class Attendance {
     public function delete($id) {
         return $this->db->delete('attendance', 'id = ?', [$id]);
     }
+    
+    /**
+     * Get today's attendance summary for organization
+     */
+    public function getTodayAttendance($organizationId) {
+        $today = date('Y-m-d');
+        
+        $sql = "SELECT 
+                    COUNT(*) as total_records,
+                    SUM(CASE WHEN a.status = 'present' THEN 1 ELSE 0 END) as present,
+                    SUM(CASE WHEN a.status = 'absent' THEN 1 ELSE 0 END) as absent,
+                    SUM(CASE WHEN a.status = 'late' THEN 1 ELSE 0 END) as late,
+                    SUM(CASE WHEN a.status = 'excused' THEN 1 ELSE 0 END) as excused
+                FROM attendance a
+                JOIN students s ON a.student_id = s.id
+                WHERE a.date = ? AND s.organization_id = ?";
+        
+        $result = $this->db->fetchRow($sql, [$today, $organizationId]);
+        
+        if (!$result || $result['total_records'] == 0) {
+            return ['present_pct' => 'N/A', 'total' => 0];
+        }
+        
+        $presentCount = ($result['present'] ?? 0) + ($result['late'] ?? 0);
+        $total = $result['total_records'];
+        $presentPct = round(($presentCount / $total) * 100, 1);
+        
+        return [
+            'present_pct' => $presentPct,
+            'present' => $result['present'] ?? 0,
+            'absent' => $result['absent'] ?? 0,
+            'late' => $result['late'] ?? 0,
+            'excused' => $result['excused'] ?? 0,
+            'total' => $total
+        ];
+    }
 }

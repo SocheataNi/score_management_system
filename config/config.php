@@ -9,29 +9,42 @@ error_reporting(E_ALL);
 ini_set('display_errors', 1);
 
 // Session start
-session_start();
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
 
 // Base URL
-define('BASE_URL', 'http://localhost/Score_system/');
+define('BASE_URL', getenv('BASE_URL') ?: 'http://127.0.0.1/Score_system/');
 
 // Database configuration - UPDATE THESE TO MATCH YOUR MYSQL
-define('DB_HOST', 'localhost');
-define('DB_NAME', 'score_system');
-define('DB_USER', 'root');
-define('DB_PASS', '123456'); // CHANGE THIS TO YOUR MYSQL PASSWORD
+// IMPORTANT: For production, use environment variables instead of hardcoding
+define('DB_HOST', getenv('DB_HOST') ?: '127.0.0.1');
+define('DB_NAME', getenv('DB_NAME') ?: 'score_system');
+define('DB_USER', getenv('DB_USER') ?: 'root');
+define('DB_PASS', getenv('DB_PASSWORD') !== false ? getenv('DB_PASSWORD') : '123456');
+
+// Verify database credentials are set for production
+if (getenv('APP_ENV') === 'production' && (empty(getenv('DB_PASSWORD')) || getenv('DB_PASSWORD') === '')) {
+    die('ERROR: Database password must be set via DB_PASSWORD environment variable in production.');
+}
+
+// Development fallback - warn about using default credentials
+if (DB_PASS === '') {
+    error_log('WARNING: Using empty database password. Set DB_PASSWORD environment variable for production.');
+}
 
 // Application settings
 define('APP_NAME', 'Project Scoring System');
 define('APP_VERSION', '1.0.0');
-define('APP_ENV', 'development'); // development, production
+define('APP_ENV', getenv('APP_ENV') ?: 'development'); // development, production
 
 // Timezone
-date_default_timezone_set('Asia/Phnom_Penh');
+date_default_timezone_set(getenv('APP_TIMEZONE') ?: 'Asia/Bangkok');
 
 // Default score thresholds
 define('SCORE_GREEN', 85);
 define('SCORE_AMBER', 70);
-define('SCORE_RED', 70);
+define('SCORE_RED', 50);
 
 // Pagination
 define('ITEMS_PER_PAGE', 20);
@@ -98,7 +111,7 @@ function formatCurrency($amount) {
     return '$' . number_format($amount, 2);
 }
 
-// CSRF Token
+// CSRF Token functions
 function generateCSRFToken() {
     if (!isset($_SESSION['csrf_token'])) {
         $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
@@ -130,4 +143,27 @@ function getAlert() {
         return $alert;
     }
     return null;
+}
+
+// Time ago function for notifications
+function timeAgo($datetime) {
+    if (empty($datetime)) return '';
+    
+    $timestamp = strtotime($datetime);
+    $diff = time() - $timestamp;
+    
+    if ($diff < 60) {
+        return 'Just now';
+    } elseif ($diff < 3600) {
+        $mins = floor($diff / 60);
+        return $mins . ' minute' . ($mins > 1 ? 's' : '') . ' ago';
+    } elseif ($diff < 86400) {
+        $hours = floor($diff / 3600);
+        return $hours . ' hour' . ($hours > 1 ? 's' : '') . ' ago';
+    } elseif ($diff < 604800) {
+        $days = floor($diff / 86400);
+        return $days . ' day' . ($days > 1 ? 's' : '') . ' ago';
+    } else {
+        return date('M d, Y', $timestamp);
+    }
 }

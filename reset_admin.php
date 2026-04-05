@@ -8,9 +8,9 @@ ini_set('display_errors', 1);
 
 echo "<h1>Reset Admin Password</h1>";
 
-$db_host = 'localhost';
+$db_host = '127.0.0.1';
 $db_user = 'root';
-$db_pass = '123456';
+$db_pass = '';
 $db_name = 'score_system';
 
 try {

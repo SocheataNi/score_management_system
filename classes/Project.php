@@ -12,12 +12,17 @@ class Project {
     
     public function getAll($organizationId = null, $status = null, $search = null) {
         $sql = "SELECT p.*, u.full_name as owner_name,
-                (SELECT rag_status FROM project_scores WHERE project_id = p.id ORDER BY period_end DESC LIMIT 1) as rag_status,
-                (SELECT MAX(overall_score) FROM project_scores WHERE project_id = p.id) as latest_score
+                (SELECT rag_status FROM project_scores WHERE project_id = p.id ORDER BY COALESCE(period_end, score_date) DESC, id DESC LIMIT 1) as rag_status,
+                (SELECT overall_score FROM project_scores WHERE project_id = p.id ORDER BY COALESCE(period_end, score_date) DESC, id DESC LIMIT 1) as latest_score
                 FROM projects p 
                 JOIN users u ON p.owner_id = u.id
                 WHERE p.is_archived = 0";
         $params = [];
+        
+        if ($organizationId) {
+            $sql .= " AND p.organization_id = ?";
+            $params[] = $organizationId;
+        }
         
         if ($status) {
             $sql .= " AND p.status = ?";
@@ -93,8 +98,7 @@ class Project {
     }
     
     public function getPortfolioStats($organizationId = null) {
-        return $this->db->fetchRow(
-            "SELECT 
+        $sql = "SELECT 
                 COUNT(*) as total_projects,
                 SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) as active_projects,
                 SUM(CASE WHEN status = 'planning' THEN 1 ELSE 0 END) as planning_projects,
@@ -105,19 +109,33 @@ class Project {
                 SUM(CASE WHEN s.rag_status = 'red' THEN 1 ELSE 0 END) as red_projects
             FROM projects p
             LEFT JOIN (SELECT project_id, overall_score, rag_status FROM project_scores WHERE id IN (SELECT MAX(id) FROM project_scores GROUP BY project_id)) s ON p.id = s.project_id
-            WHERE p.is_archived = 0"
-        );
+            WHERE p.is_archived = 0";
+        $params = [];
+        
+        if ($organizationId) {
+            $sql .= " AND p.organization_id = ?";
+            $params[] = $organizationId;
+        }
+        
+        return $this->db->fetchRow($sql, $params);
     }
     
     public function getByPriority($organizationId = null) {
-        return $this->db->fetchAll(
-            "SELECT p.*, s.overall_score as latest_score, s.rag_status,
+        $sql = "SELECT p.*, s.overall_score as latest_score, s.rag_status,
                     (SELECT COUNT(*) FROM risks WHERE project_id = p.id AND `check` != 'mitigated') as open_risks
              FROM projects p
              LEFT JOIN (SELECT project_id, overall_score, rag_status FROM project_scores WHERE id IN (SELECT MAX(id) FROM project_scores GROUP BY project_id)) s ON p.id = s.project_id
-             WHERE p.is_archived = 0 AND p.status IN ('planning', 'active')
-             ORDER BY CASE p.priority WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 WHEN 'low' THEN 4 END, s.overall_score ASC"
-        );
+             WHERE p.is_archived = 0 AND p.status IN ('planning', 'active')";
+        $params = [];
+        
+        if ($organizationId) {
+            $sql .= " AND p.organization_id = ?";
+            $params[] = $organizationId;
+        }
+        
+        $sql .= " ORDER BY CASE p.priority WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 WHEN 'low' THEN 4 END, s.overall_score ASC";
+        
+        return $this->db->fetchAll($sql, $params);
     }
     
     public function getDepartmentHeatmap($organizationId) {
